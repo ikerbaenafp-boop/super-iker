@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Super Iker - Rescate de la Princesa</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #202020;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Press Start 2P', cursive;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            border: 4px solid #fff;
+            width: 800px;
+            height: 600px;
+            background-color: #5c94fc;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            image-rendering: pixelated;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 20px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: space-between;
+            color: white;
+            text-shadow: 3px 3px 0 #000;
+            pointer-events: none;
+            font-size: 20px;
+            z-index: 5;
+        }
+
+        #start-screen, #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 10;
+            text-align: center;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        button {
+            margin-top: 30px;
+            padding: 20px 40px;
+            font-family: 'Press Start 2P', cursive;
+            font-size: 20px;
+            background: #e52521;
+            color: white;
+            border: 4px solid #fff;
+            cursor: pointer;
+            box-shadow: 0 6px 0 #811502;
+            transition: transform 0.1s;
+        }
+
+        button:active {
+            box-shadow: 0 2px 0 #811502;
+            transform: translateY(4px);
+        }
+
+        button:hover {
+            background: #ff4d4d;
+        }
+
+        h1 {
+            color: #ffce00;
+            text-shadow: 5px 5px 0 #b83612;
+            line-height: 1.5;
+            font-size: 40px;
+            margin-bottom: 20px;
+        }
+
+        p {
+            line-height: 1.8;
+            color: #ddd;
+            font-size: 14px;
+            max-width: 600px;
+        }
+
+        #princess-img {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Asset: Princess Image -->
+    <img id="princess-img" src="https://i.ibb.co/3yTrt9dp/Captura-de-pantalla-2025-11-18-231827.png" alt="Princesa" crossorigin="anonymous">
+
+    <div id="game-container">
+        <div id="ui-layer">
+            <div id="score">IKER<br>000000</div>
+            <div id="lives">VIDAS<br>3</div>
+            <div id="world">MUNDO<br>1-1</div>
+        </div>
+
+        <div id="start-screen">
+            <h1>SUPER IKER</h1>
+            <p>¡La princesa te espera al final del nivel!</p>
+            <p>Controles:<br><b>W / A / S / D</b>: Moverse y Saltar<br><b>ESPACIO</b>: Saltar</p>
+            <button onclick="startGame()">¡JUGAR!</button>
+        </div>
+
+        <div id="game-over-screen" class="hidden">
+            <h1 id="go-title">GAME OVER</h1>
+            <p id="go-msg">Iker ha caído...</p>
+            <button onclick="resetGame()">REINTENTAR</button>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+    </div>
+
+<script>
+/**
+ * MOTOR DEL JUEGO Y LÓGICA
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const princessSource = document.getElementById('princess-img');
+
+// Constantes
+const GRAVITY = 0.5;
+const FRICTION = 0.85; 
+const TILE_SIZE = 40;
+let GAME_RUNNING = false;
+let ANIMATION_ID;
+let FRAME_COUNT = 0;
+
+// Colores Estilo Retro
+const COLORS = {
+    sky: '#5c94fc',
+    ground: '#c84c0c',
+    groundTop: '#fc9838',
+    brick: '#b83612',
+    brickDark: '#811502',
+    mystery: '#fc9838',
+    mysteryDark: '#b55708',
+    pipe: '#168c16',
+    pipeDark: '#055405',
+    pipeLight: '#55d655',
+    marioRed: '#e52521',
+    marioSkin: '#ffce00',
+    marioBlue: '#2b2b85',
+    goomba: '#b83612',
+    goombaHead: '#782612'
+};
+
+// Estado de Inputs
+const keys = {
+    right: false,
+    left: false,
+    up: false
+};
+
+// Estado del Juego
+let score = 0;
+let lives = 3;
+let cameraX = 0;
+let levelComplete = false;
+let cutsceneTimer = 0;
+let zoomLevel = 1.0;
+
+// Entidades
+let player;
+let entities = [];
+let particles = [];
+let mapTiles = [];
+
+/**
+ * MANEJO DE INPUTS
+ */
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        if (!keys.up && player && player.grounded && !levelComplete) {
+            player.vy = player.isBig ? -13 : -12;
+            player.grounded = false;
+        }
+        keys.up = true;
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        keys.up = false;
+        if (player && player.vy < -5) {
+            player.vy = -5;
+        }
+    }
+});
+
+/**
+ * CLASES
+ */
+
+class Entity {
+    constructor(x, y, w, h, type) {
+        this.x = x;
+        this.y = y;
+        this.w = w;
+        this.h = h;
+        this.vx = 0;
+        this.vy = 0;
+        this.type = type;
+        this.dead = false;
+    }
+
+    draw(ctx, camX) {
+        ctx.fillStyle = 'red';
+        ctx.fillRect(this.x - camX, this.y, this.w, this.h);
+    }
+
+    update() {}
+}
+
+class Player extends Entity {
+    constructor(x, y) {
+        super(x, y, 30, 40, 'player');
+        this.speed = 4.5; 
+        this.grounded = false;
+        this.facingRight = true;
+        this.isBig = false;
+        this.invincible = 0;
+        this.animFrame = 0;
+    }
+
+    update() {
+        if (levelComplete) {
+            this.animFrame++;
+            this.vx *= FRICTION;
+            this.x += this.vx;
+            this.vy += GRAVITY;
+            this.y += this.vy;
+            this.checkVerticalCollisions();
+            return; 
+        }
+
+        if (keys.right) {
+            this.vx += 0.4; 
+            this.facingRight = true;
+            this.animFrame++;
+        } else if (keys.left) {
+            this.vx -= 0.4;
+            this.facingRight = false;
+            this.animFrame++;
+        } else {
+            this.vx *= FRICTION;
+            this.animFrame = 0;
+        }
+
+        if (this.vx > this.speed) this.vx = this.speed;
+        if (this.vx < -this.speed) this.vx = -this.speed;
+
+        this.vy += GRAVITY;
+        
+        this.x += this.vx;
+        this.checkHorizontalCollisions();
+        
+        this.y += this.vy;
+        this.grounded = false;
+        this.checkVerticalCollisions();
+
+        if (this.invincible > 0) this.invincible--;
+
+        if (this.y > canvas.height + 100) {
+            killPlayer();
+        }
+    }
+
+    checkHorizontalCollisions() {
+        for (let tile of mapTiles) {
+            if (checkRectCollide(this, tile)) {
+                if (this.vx > 0) {
+                    this.x = tile.x - this.w;
+                    this.vx = 0;
+                } else if (this.vx < 0) {
+                    this.x = tile.x + tile.w;
+                    this.vx = 0;
+                }
+            }
+        }
+    }
+
+    checkVerticalCollisions() {
+        for (let tile of mapTiles) {
+            if (checkRectCollide(this, tile)) {
+                if (this.vy > 0) {
+                    this.y = tile.y - this.h;
+                    this.vy = 0;
+                    this.grounded = true;
+                } else if (this.vy < 0) {
+                    this.y = tile.y + tile.h;
+                    this.vy = 0;
+                    if (tile.type === 'mystery') {
+                        tile.type = 'empty'; 
+                        spawnItem(tile.x, tile.y);
+                        createParticle(tile.x + TILE_SIZE/2, tile.y, '#ffce00');
+                    } else if (tile.type === 'brick') {
+                        if (this.isBig) {
+                            tile.dead = true;
+                            createDebris(tile.x, tile.y);
+                            score += 50;
+                        } else {
+                            createParticle(tile.x + TILE_SIZE/2, tile.y + TILE_SIZE, '#b83612');
+                        }
+                    }
+                }
+            }
+        }
+        mapTiles = mapTiles.filter(t => !t.dead);
+    }
+
+    grow() {
+        if (!this.isBig) {
+            this.isBig = true;
+            this.y -= 20;
+            this.h = 60;
+            score += 1000;
+            createFloatingText(this.x, this.y, "1000");
+        }
+    }
+
+    shrink() {
+        if (this.isBig) {
+            this.isBig = false;
+            this.h = 40;
+            this.invincible = 90;
+            this.y += 20;
+            createParticle(this.x, this.y, COLORS.marioRed);
+        } else {
+            killPlayer();
+        }
+    }
+
+    draw(ctx, camX) {
+        if (this.invincible > 0 && Math.floor(Date.now() / 60) % 2 === 0) return; 
+
+        const drawX = Math.floor(this.x - camX);
+        const drawY = Math.floor(this.y);
+
+        ctx.save();
+        
+        if (!this.facingRight) {
+            ctx.translate(drawX + this.w, drawY);
+            ctx.scale(-1, 1);
+            ctx.translate(-drawX - this.w, -drawY); 
+        }
+        
+        const hatColor = COLORS.marioRed;
+        const shirtColor = COLORS.marioRed;
+        const overallColor = COLORS.marioBlue;
+        
+        ctx.fillStyle = '#521a02';
+        if (this.grounded && Math.abs(this.vx) > 0.5) {
+            const stride = (Math.floor(this.animFrame / 4) % 3);
+            if(stride === 0) {
+                ctx.fillRect(drawX + 2, drawY + this.h - 8, 10, 8); 
+                ctx.fillRect(drawX + this.w - 12, drawY + this.h - 8, 10, 8); 
+            } else {
+                ctx.fillRect(drawX - 2, drawY + this.h - 10, 12, 10); 
+                ctx.fillRect(drawX + this.w - 10, drawY + this.h - 10, 12, 10);
+            }
+        } else {
+            ctx.fillRect(drawX + 2, drawY + this.h - 8, 10, 8);
+            ctx.fillRect(drawX + this.w - 12, drawY + this.h - 8, 10, 8);
+        }
+
+        ctx.fillStyle = overallColor;
+        ctx.fillRect(drawX + 6, drawY + (this.isBig ? 30 : 20), this.w - 12, 15); 
+        ctx.fillRect(drawX + 6, drawY + (this.isBig ? 20 : 15), 4, 10);
+        ctx.fillRect(drawX + this.w - 10, drawY + (this.isBig ? 20 : 15), 4, 10);
+
+        ctx.fillStyle = shirtColor;
+        ctx.fillRect(drawX - 2, drawY + (this.isBig ? 20 : 15), 8, 12); 
+        ctx.fillRect(drawX + this.w - 6, drawY + (this.isBig ? 20 : 15), 8, 12); 
+        ctx.fillRect(drawX + 10, drawY + (this.isBig ? 20 : 15), 10, 5); 
+
+        ctx.fillStyle = COLORS.marioSkin;
+        ctx.fillRect(drawX - 4, drawY + (this.isBig ? 28 : 23), 8, 8);
+        ctx.fillRect(drawX + this.w - 4, drawY + (this.isBig ? 28 : 23), 8, 8);
+
+        const headY = drawY + (this.isBig ? 0 : 0);
+        const headSize = this.isBig ? 18 : 16;
+        
+        ctx.fillStyle = COLORS.marioSkin;
+        ctx.fillRect(drawX + 4, headY, this.w - 8, headSize);
+        
+        ctx.fillStyle = hatColor;
+        ctx.fillRect(drawX + 2, headY - 4, this.w - 4, 6); 
+        ctx.fillRect(drawX + 2, headY - 8, this.w - 10, 6); 
+
+        ctx.fillStyle = 'black';
+        ctx.fillRect(drawX + 20, headY + 4, 2, 4);
+        ctx.fillRect(drawX + 22, headY + 10, 6, 2);
+        ctx.fillRect(drawX + 18, headY + 8, 2, 2);
+
+        ctx.restore();
+    }
+}
+
+class Goomba extends Entity {
+    constructor(x, y) {
+        super(x, y, 35, 35, 'enemy');
+        this.vx = -1.2;
+        this.walkFrame = 0;
+    }
+
+    update() {
+        if (this.dead) return;
+        if (Math.abs(player.x - this.x) > 900) return;
+
+        this.vy += GRAVITY;
+        this.x += this.vx;
+        this.y += this.vy;
+
+        let onGround = false;
+        for (let tile of mapTiles) {
+            if (checkRectCollide(this, tile)) {
+                if (this.y + this.h/2 < tile.y) {
+                    this.y = tile.y - this.h;
+                    this.vy = 0;
+                    onGround = true;
+                } else {
+                    this.vx *= -1;
+                }
+            }
+        }
+        
+        if (this.y > canvas.height + 100) this.dead = true;
+
+        this.walkFrame++;
+    }
+
+    draw(ctx, camX) {
+        if (this.dead) return;
+        const drawX = this.x - camX;
+        const waddle = Math.floor(this.walkFrame / 8) % 2;
+
+        ctx.fillStyle = COLORS.goombaHead;
+        ctx.beginPath();
+        ctx.ellipse(drawX + 17.5, this.y + 15, 17, 15, 0, Math.PI, 0); 
+        ctx.fill();
+        ctx.fillRect(drawX + 5, this.y + 15, 25, 12);
+
+        ctx.fillStyle = 'white';
+        ctx.fillRect(drawX + 8, this.y + 12, 8, 8);
+        ctx.fillRect(drawX + 20, this.y + 12, 8, 8);
+        ctx.fillStyle = 'black';
+        ctx.fillRect(drawX + 10, this.y + 14, 3, 3);
+        ctx.fillRect(drawX + 22, this.y + 14, 3, 3);
+        
+        ctx.beginPath();
+        ctx.moveTo(drawX + 8, this.y + 10);
+        ctx.lineTo(drawX + 16, this.y + 14);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(drawX + 28, this.y + 10);
+        ctx.lineTo(drawX + 20, this.y + 14);
+        ctx.stroke();
+
+        ctx.fillStyle = 'black';
+        if (waddle === 0) {
+            ctx.fillRect(drawX, this.y + 27, 12, 8); 
+            ctx.fillRect(drawX + 23, this.y + 27, 12, 8); 
+        } else {
+            ctx.fillRect(drawX + 2, this.y + 25, 12, 8); 
+            ctx.fillRect(drawX + 21, this.y + 25, 12, 8); 
+        }
+    }
+}
+
+class Mushroom extends Entity {
+    constructor(x, y) {
+        super(x, y, 30, 30, 'powerup');
+        this.vx = 3;
+        this.emerging = true;
+        this.targetY = y - 35;
+    }
+
+    update() {
+        if (this.dead) return;
+
+        if (this.emerging) {
+            this.y -= 1;
+            if (this.y <= this.targetY) this.emerging = false;
+            return;
+        }
+
+        this.vy += GRAVITY;
+        this.x += this.vx;
+        this.y += this.vy;
+
+        for (let tile of mapTiles) {
+            if (checkRectCollide(this, tile)) {
+                if (this.y + this.h/2 < tile.y) {
+                    this.y = tile.y - this.h;
+                    this.vy = 0;
+                } else {
+                    this.vx *= -1;
+                }
+            }
+        }
+    }
+
+    draw(ctx, camX) {
+        if (this.dead) return;
+        const dx = this.x - camX;
+        
+        ctx.fillStyle = 'red';
+        ctx.beginPath();
+        ctx.arc(dx + 15, this.y + 15, 15, Math.PI, 0); 
+        ctx.fill();
+
+        ctx.fillStyle = 'white';
+        ctx.beginPath();
+        ctx.arc(dx + 8, this.y + 8, 5, 0, Math.PI*2);
+        ctx.arc(dx + 22, this.y + 12, 4, 0, Math.PI*2);
+        ctx.arc(dx + 15, this.y + 5, 4, 0, Math.PI*2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffeeb0';
+        ctx.fillRect(dx + 8, this.y + 15, 14, 15);
+
+        ctx.fillStyle = 'black';
+        ctx.fillRect(dx + 12, this.y + 18, 2, 5);
+        ctx.fillRect(dx + 18, this.y + 18, 2, 5);
+    }
+}
+
+class Princess extends Entity {
+    constructor(x, y) {
+        super(x, y, 50, 80, 'princess');
+        this.state = 'waiting'; 
+        this.image = princessSource;
+        this.startX = x;
+    }
+
+    update() {
+        if (this.state === 'walking') {
+            const dx = player.x - this.x;
+            if (Math.abs(dx) > 45) { 
+                this.x += dx > 0 ? 1.5 : -1.5;
+                if (FRAME_COUNT % 15 === 0) this.y -= 4; 
+                else if (this.y < 400) this.y += 0.5;
+                
+                let onG = false;
+                for (let tile of mapTiles) {
+                   if(checkRectCollide(this, tile)) {
+                       this.y = tile.y - this.h;
+                       onG = true;
+                   }
+                }
+                if(!onG) this.y += 2;
+
+            } else {
+                this.state = 'kissing';
+                cutsceneTimer = 0;
+            }
+        }
+    }
+
+    draw(ctx, camX) {
+        const dx = this.x - camX;
+        
+        try {
+             ctx.drawImage(this.image, dx, this.y, this.w, this.h);
+        } catch (e) {
+            ctx.fillStyle = '#ff69b4';
+            ctx.fillRect(dx, this.y, this.w, this.h);
+        }
+
+        if (this.state === 'kissing') {
+            const scale = Math.min(cutsceneTimer / 30, 1.2) + Math.sin(FRAME_COUNT * 0.2) * 0.1;
+            ctx.save();
+            ctx.translate(dx + 25, this.y - 30);
+            ctx.scale(scale, scale);
+            ctx.fillStyle = '#ff0044';
+            ctx.beginPath();
+            ctx.moveTo(0, 10);
+            ctx.bezierCurveTo(-10, -10, -20, 5, 0, 25);
+            ctx.bezierCurveTo(20, 5, 10, -10, 0, 10);
+            ctx.fill();
+            ctx.restore();
+
+            if (cutsceneTimer > 20) {
+                ctx.fillStyle = 'white';
+                ctx.font = '12px "Press Start 2P"';
+                ctx.fillText("¡SMOOCH!", dx - 10, this.y - 50);
+            }
+        }
+    }
+}
+
+/**
+ * UTILS
+ */
+
+function checkRectCollide(r1, r2) {
+    return r1.x < r2.x + r2.w &&
+           r1.x + r1.w > r2.x &&
+           r1.y < r2.y + r2.h &&
+           r1.y + r1.h > r2.y;
+}
+
+function spawnItem(x, y) {
+    const shroom = new Mushroom(x, y);
+    entities.push(shroom);
+}
+
+function createParticle(x, y, color) {
+    particles.push({x, y, vx: (Math.random() - 0.5) * 5, vy: -5, life: 30, color});
+}
+
+function createDebris(x, y) {
+    particles.push({x, y, vx: -2, vy: -6, life: 60, color: COLORS.brick, size: 15});
+    particles.push({x, y, vx: 2, vy: -6, life: 60, color: COLORS.brick, size: 15});
+    particles.push({x, y, vx: -3, vy: -3, life: 60, color: COLORS.brick, size: 10});
+    particles.push({x, y, vx: 3, vy: -3, life: 60, color: COLORS.brick, size: 10});
+}
+
+function createFloatingText(x, y, text) {
+    particles.push({x, y, vy: -1, life: 60, text: text, isText: true});
+}
+
+/**
+ * GENERACIÓN DE NIVEL
+ * Ajustado: Primer salto facilitado (añadido bloque intermedio)
+ */
+const LEVEL_DESIGN = [
+    ".......................................................................................................................................................", 
+    ".......................................................................................................................................................", 
+    ".......................................................................................................................................................", 
+    ".......................................................................................................................................................", 
+    "........................???............................................................................................................................", 
+    "...................................................B?B?B...............................................................................................", 
+    ".......................................................................................................................................................", 
+    ".......................................................................................................................................................", 
+    ".............?.........................................................................................................................................", 
+    ".......................................................BB..............................................BB?BB.............................................", 
+    "...................E.................................BBBB.......................E......................................................................", 
+    "................#######...................E.........BBBBBB.................##########...............E.........E........................................", 
+    ".......................................#######.....BBBBBBBB.......|.......................................................P............................",
+    "#######################...###.....################################################################....#################################################", // Row 13 (Cerrado hueco)
+    "#######################...###.....################################################################....#################################################"  // Row 14
+];
+
+let princessEntity = null;
+
+function buildLevel() {
+    mapTiles = [];
+    entities = [];
+    particles = [];
+    princessEntity = null;
+    zoomLevel = 1.0; // Reset zoom
+    
+    for(let row = 0; row < LEVEL_DESIGN.length; row++) {
+        const str = LEVEL_DESIGN[row];
+        for(let col = 0; col < str.length; col++) {
+            const char = str[col];
+            const x = col * TILE_SIZE;
+            const y = row * TILE_SIZE;
+
+            if (char === '#') {
+                mapTiles.push({x, y, w: TILE_SIZE, h: TILE_SIZE, type: 'ground'});
+            } else if (char === 'B') {
+                mapTiles.push({x, y, w: TILE_SIZE, h: TILE_SIZE, type: 'brick', dead: false});
+            } else if (char === '?') {
+                mapTiles.push({x, y, w: TILE_SIZE, h: TILE_SIZE, type: 'mystery'});
+            } else if (char === 'E') {
+                entities.push(new Goomba(x, y));
+            } else if (char === 'P') {
+                princessEntity = new Princess(x, y - 40);
+            } else if (char === '|') {
+                mapTiles.push({x, y, w: TILE_SIZE*2, h: TILE_SIZE*2, type: 'pipe'}); 
+            }
+        }
+    }
+    
+    const endX = LEVEL_DESIGN[0].length * TILE_SIZE;
+    mapTiles.push({x: endX, y: 0, w: 100, h: 1000, type: 'ground'});
+    mapTiles.push({x: -100, y: 0, w: 100, h: 1000, type: 'ground'}); 
+}
+
+function drawEnvironment(camX) {
+    // Fondo independiente del Zoom
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0); 
+    ctx.fillStyle = COLORS.sky;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+    [100, 600, 1200, 1800, 2400].forEach(cloudX => {
+        const parallaxX = cloudX - camX * 0.2; 
+        ctx.beginPath();
+        ctx.arc(parallaxX, 100, 30, 0, Math.PI*2);
+        ctx.arc(parallaxX + 40, 90, 40, 0, Math.PI*2);
+        ctx.arc(parallaxX + 80, 100, 30, 0, Math.PI*2);
+        ctx.fill();
+    });
+
+    for (let tile of mapTiles) {
+        // Ajustar el culling para que no desaparezcan bloques al hacer zoom
+        // Al hacer zoom, lo visible es menor, pero usamos coordenadas de mundo.
+        if (tile.x - camX > canvas.width + 400 || tile.x + tile.w - camX < -400) continue;
+
+        const dx = Math.floor(tile.x - camX);
+        const dy = Math.floor(tile.y);
+
+        if (tile.type === 'ground') {
+            ctx.fillStyle = COLORS.groundTop;
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE); 
+            ctx.fillStyle = COLORS.ground; 
+            ctx.fillRect(dx + 2, dy + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+            ctx.fillStyle = 'rgba(0,0,0,0.2)'; 
+            ctx.fillRect(dx, dy + TILE_SIZE - 4, TILE_SIZE, 4);
+            ctx.fillRect(dx + TILE_SIZE - 4, dy, 4, TILE_SIZE);
+
+        } else if (tile.type === 'brick') {
+            ctx.fillStyle = COLORS.brickDark;
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+            ctx.fillStyle = COLORS.brick;
+            ctx.fillRect(dx + 2, dy + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+            ctx.fillStyle = 'black';
+            ctx.fillRect(dx, dy + 18, TILE_SIZE, 2);
+            ctx.fillRect(dx + 18, dy, 2, TILE_SIZE);
+
+        } else if (tile.type === 'mystery') {
+            ctx.fillStyle = COLORS.mysteryDark;
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+            ctx.fillStyle = COLORS.mystery;
+            ctx.fillRect(dx + 2, dy + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+            ctx.fillStyle = '#521a02'; 
+            ctx.font = 'bold 24px monospace';
+            ctx.fillText('?', dx + 12, dy + 28);
+            
+            ctx.fillStyle = 'black';
+            ctx.fillRect(dx+2, dy+2, 2, 2);
+            ctx.fillRect(dx+36, dy+2, 2, 2);
+            ctx.fillRect(dx+2, dy+36, 2, 2);
+            ctx.fillRect(dx+36, dy+36, 2, 2);
+
+        } else if (tile.type === 'pipe') {
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(dx, dy, tile.w, tile.h);
+            ctx.fillStyle = COLORS.pipe;
+            ctx.fillRect(dx + 5, dy, tile.w - 10, tile.h);
+            ctx.fillStyle = COLORS.pipeLight; 
+            ctx.fillRect(dx + 10, dy, 10, tile.h);
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(dx - 2, dy, tile.w + 4, 30);
+            ctx.fillStyle = COLORS.pipe;
+            ctx.fillRect(dx, dy + 2, tile.w, 26);
+            
+        } else if (tile.type === 'empty') {
+            ctx.fillStyle = '#521a02';
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        }
+    }
+}
+
+/**
+ * BUCLE PRINCIPAL
+ */
+
+function startGame() {
+    document.getElementById('start-screen').classList.add('hidden');
+    document.getElementById('game-over-screen').classList.add('hidden');
+    
+    score = 0;
+    lives = 3;
+    levelComplete = false;
+    player = new Player(100, 300);
+    buildLevel();
+    updateUI();
+    
+    if (!GAME_RUNNING) {
+        GAME_RUNNING = true;
+        animate();
+    }
+}
+
+function resetGame() {
+    startGame();
+}
+
+function killPlayer() {
+    lives--;
+    updateUI();
+    if (lives > 0) {
+        player.x = 100;
+        player.y = 300;
+        player.vx = 0;
+        player.vy = 0;
+        player.shrink();
+        cameraX = 0;
+    } else {
+        GAME_RUNNING = false;
+        document.getElementById('game-over-screen').classList.remove('hidden');
+        document.getElementById('go-title').innerText = "GAME OVER";
+        document.getElementById('go-msg').innerText = `Puntuación Final: ${score}`;
+    }
+}
+
+function updateUI() {
+    document.getElementById('score').innerHTML = `IKER<br>${score.toString().padStart(6, '0')}`;
+    document.getElementById('lives').innerHTML = `VIDAS<br>${lives}`;
+}
+
+function animate() {
+    if (!GAME_RUNNING) {
+        cancelAnimationFrame(ANIMATION_ID);
+        return;
+    }
+    ANIMATION_ID = requestAnimationFrame(animate);
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    FRAME_COUNT++;
+
+    if (!levelComplete) {
+        player.update();
+
+        entities.forEach(ent => {
+            ent.update();
+            
+            if (!ent.dead && checkRectCollide(player, ent)) {
+                if (ent.type === 'enemy') {
+                    if (player.vy > 0 && player.y + player.h - player.vy <= ent.y + ent.h*0.6) {
+                        ent.dead = true;
+                        player.vy = -8; 
+                        score += 100;
+                        createFloatingText(ent.x, ent.y, "100");
+                        createParticle(ent.x, ent.y, '#555');
+                    } else {
+                        if (player.invincible === 0) {
+                            player.shrink();
+                        }
+                    }
+                } else if (ent.type === 'powerup') {
+                    ent.dead = true;
+                    player.grow();
+                }
+            }
+        });
+
+        if (princessEntity && Math.abs(player.x - princessEntity.x) < 200) {
+            levelComplete = true;
+            player.vx = 0;
+            princessEntity.state = 'walking';
+        }
+    } else {
+        player.animFrame = 0;
+        princessEntity.update();
+        cutsceneTimer++;
+        
+        if (princessEntity.state === 'kissing') {
+            if (zoomLevel < 2.2) {
+                zoomLevel += 0.005;
+            }
+            
+            if (cutsceneTimer > 200) { 
+                GAME_RUNNING = false;
+                document.getElementById('game-over-screen').classList.remove('hidden');
+                document.getElementById('go-title').innerText = "¡VICTORIA!";
+                document.getElementById('go-msg').innerText = `¡Has salvado a la princesa!\nPuntos: ${score}`;
+            }
+        }
+    }
+
+    let targetCamX = player.x - canvas.width * 0.4;
+    if (targetCamX < 0) targetCamX = 0;
+    const maxCamX = (mapTiles[mapTiles.length-2].x) - canvas.width; 
+    if (targetCamX > maxCamX) targetCamX = maxCamX;
+    
+    ctx.save();
+    
+    if (levelComplete && princessEntity.state === 'kissing') {
+        // CENTRAR CÁMARA EN EL BESO
+        const centerX = (player.x + princessEntity.x + princessEntity.w) / 2;
+        // Subimos el punto Y (-50) para que se vean las caras y no los pies
+        const centerY = (player.y + princessEntity.y) / 2 - 50; 
+        
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.scale(zoomLevel, zoomLevel);
+        ctx.translate(-canvas.width / 2, -canvas.height / 2);
+        
+        cameraX = centerX - (canvas.width / 2);
+        const camYOffset = (centerY - canvas.height/2);
+        ctx.translate(0, -camYOffset);
+    } else {
+        cameraX += (targetCamX - cameraX) * 0.1;
+    }
+
+    drawEnvironment(cameraX);
+    
+    if (princessEntity) princessEntity.draw(ctx, cameraX);
+    entities.forEach(ent => ent.draw(ctx, cameraX));
+    player.draw(ctx, cameraX);
+
+    particles.forEach((p, i) => {
+        if(p.isText) {
+            p.y += p.vy;
+            p.life--;
+            ctx.fillStyle = 'white';
+            ctx.font = '14px "Press Start 2P"';
+            ctx.fillText(p.text, p.x - cameraX, p.y);
+        } else {
+            p.x += (p.vx || 0);
+            p.y += p.vy;
+            p.vy += GRAVITY;
+            p.life--;
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x - cameraX, p.y, p.size || 8, p.size || 8);
+        }
+        if (p.life <= 0) particles.splice(i, 1);
+    });
+    
+    ctx.restore();
+    updateUI();
+}
+
+window.onload = () => {
+    updateUI();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0,0,800,600);
+    ctx.fillStyle = '#fff';
+    ctx.font = '20px "Press Start 2P"';
+    ctx.fillText("CARGANDO...", 320, 300);
+};
+
+</script>
+</body>
+</html>
